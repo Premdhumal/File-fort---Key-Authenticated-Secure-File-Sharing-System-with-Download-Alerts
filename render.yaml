@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: securevault
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    disk:
+      name: securevault-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DATABASE_URL
+        value: sqlite:////data/secure_share.db
+      - key: STORAGE_DIR
+        value: /data/storage
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: SMTP_ENABLED
+        value: "true"
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "465"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_APP_PASSWORD
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
