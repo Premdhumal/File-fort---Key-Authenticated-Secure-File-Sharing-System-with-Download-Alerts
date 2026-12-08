@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     SMTP_USER: str = ""
     SMTP_APP_PASSWORD: str = ""
     SMTP_FROM_NAME: str = "SecureVault Share"
+    BREVO_API_KEY: str = ""
+    BREVO_SENDER_EMAIL: str = ""
 
     model_config = SettingsConfigDict(
         env_file=(str(BASE_DIR.parent / ".env"), str(BASE_DIR / ".env")),

@@ -333,6 +333,46 @@ def test_spa_serving_and_railway_url_resolution(tmp_path, monkeypatch):
     with TestClient(spa_app) as c:
         assert c.get("/api/health").json() == {"status": "ok"}
         assert c.get("/api/does-not-exist").status_code == 404
+        assert c.get("/").status_code == 200
         assert "SecureVault SPA" in c.get("/").text
         assert "SecureVault SPA" in c.get("/share/random-token").text
         assert c.get("/assets/app.js").status_code == 200
+
+
+def test_brevo_https_email_api_with_attachment(monkeypatch):
+    from app.config import get_settings
+    from app.services.email_service import send_email
+
+    captured = {}
+
+    class FakeResponse:
+        status_code = 201
+        text = '{"messageId":"<ok>"}'
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["url"] = url
+        captured["headers"] = headers
+        captured["json"] = json
+        return FakeResponse()
+
+    monkeypatch.setenv("SMTP_ENABLED", "true")
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-test-key")
+    monkeypatch.setenv("BREVO_SENDER_EMAIL", "sender@gmail.com")
+    get_settings.cache_clear()
+    monkeypatch.setattr("app.services.email_service.httpx.post", fake_post)
+
+    ok = send_email(
+        to_email="rec@example.com",
+        subject="Test Subject",
+        body="Hello over HTTPS",
+        attachment_bytes=b"<html>vault</html>",
+        attachment_filename="doc.pdf.vault.html",
+    )
+    get_settings.cache_clear()
+
+    assert ok is True
+    assert captured["url"] == "https://api.brevo.com/v3/smtp/email"
+    assert captured["headers"]["api-key"] == "xkeysib-test-key"
+    assert captured["json"]["sender"]["email"] == "sender@gmail.com"
+    assert captured["json"]["to"] == [{"email": "rec@example.com"}]
+    assert captured["json"]["attachment"][0]["name"] == "doc.pdf.vault.html"

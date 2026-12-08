@@ -1,10 +1,13 @@
 """SMTP email notifications (Gmail App Password) and User-Agent / IST formatting."""
 
+import base64
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 import logging
 import smtplib
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import httpx
 
 from app.config import get_settings
 
@@ -95,6 +98,43 @@ def send_email(
     if not settings.SMTP_ENABLED:
         logger.info("[SMTP_DISABLED] To=%s | Subject=%s | Body=%s", to_email, subject, body)
         return False
+
+    if settings.BREVO_API_KEY.strip():
+        sender_email = (settings.BREVO_SENDER_EMAIL or settings.SMTP_USER).strip()
+        if not sender_email:
+            logger.warning("BREVO_API_KEY is set but BREVO_SENDER_EMAIL/SMTP_USER is missing.")
+            return False
+        payload = {
+            "sender": {"name": settings.SMTP_FROM_NAME, "email": sender_email},
+            "to": [{"email": to_email}],
+            "subject": subject,
+            "textContent": body,
+        }
+        if attachment_bytes is not None and attachment_filename:
+            payload["attachment"] = [
+                {
+                    "content": base64.b64encode(attachment_bytes).decode("ascii"),
+                    "name": attachment_filename,
+                }
+            ]
+        try:
+            resp = httpx.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={
+                    "api-key": settings.BREVO_API_KEY.strip(),
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+                json=payload,
+                timeout=15.0,
+            )
+            if resp.status_code in (200, 201, 202):
+                return True
+            logger.error("Brevo API failed (%s) sending to %s: %s", resp.status_code, to_email, resp.text)
+            return False
+        except Exception as exc:
+            logger.error("Failed to send email via Brevo API to %s: %s", to_email, exc)
+            return False
 
     if not settings.SMTP_USER or not settings.SMTP_APP_PASSWORD:
         logger.warning("SMTP_ENABLED is true but SMTP_USER/SMTP_APP_PASSWORD is missing.")
