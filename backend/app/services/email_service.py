@@ -121,12 +121,18 @@ def send_email(
             if resp.status_code in (200, 201, 202):
                 try:
                     data = resp.json()
-                    if isinstance(data, dict) and data.get("ok") is False:
-                        logger.error("Email webhook rejected send to %s: %s", to_email, data)
-                        return False
                 except ValueError:
-                    pass
-                return True
+                    logger.error(
+                        "Email webhook returned non-JSON response (%s) for %s: %s",
+                        resp.status_code,
+                        to_email,
+                        resp.text[:250],
+                    )
+                    return False
+                if isinstance(data, dict) and data.get("ok") is True:
+                    return True
+                logger.error("Email webhook rejected send to %s: %s", to_email, data)
+                return False
             logger.error("Email webhook failed (%s) sending to %s: %s", resp.status_code, to_email, resp.text)
             return False
         except Exception as exc:
