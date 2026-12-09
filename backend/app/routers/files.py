@@ -126,6 +126,7 @@ async def upload_file(
     one_time: bool = Form(default=False),
     verification_mode: str = Form(default="otp"),
     otp_to_owner: bool = Form(default=False),
+    custom_password: Optional[str] = Form(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -151,7 +152,15 @@ async def upload_file(
     recipient_list = parse_recipient_emails(recipient_email)
     joined_recipients = ", ".join(recipient_list) if recipient_list else None
 
-    secret_key = generate_secret_key()
+    if cleaned_mode == "offline_vault" and custom_password and custom_password.strip():
+        secret_key = custom_password.strip()
+        if len(secret_key) < 8 or len(secret_key) > 128:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Offline vault password must be between 8 and 128 characters.",
+            )
+    else:
+        secret_key = generate_secret_key()
 
     filename, content_type, plaintext = await read_validated_upload(
         file, settings.max_file_size_bytes
@@ -174,6 +183,7 @@ async def upload_file(
             plaintext=plaintext,
             filename=filename,
             content_type=content_type,
+            password=secret_key,
             totp_secret_b32=totp_secret,
         )
         vault_bytes = vault_html.encode("utf-8")
@@ -272,7 +282,7 @@ async def upload_file(
         content_type=shared_file.content_type,
         download_token=shared_file.download_token,
         share_url=share_url,
-        secret_key=None,
+        secret_key=secret_key if cleaned_mode == "offline_vault" else None,
         recipient_email=shared_file.recipient_email,
         recipient_emails=recipient_list,
         expires_at=shared_file.expires_at,

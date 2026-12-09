@@ -16,7 +16,7 @@ SecureVault separates **encrypted storage**, **key verification**, and **key dis
 - **Three Protection & Verification Modes**:
   1. **Email OTP (`otp`)**: Sends a 6-digit Email OTP (to all specified recipients, or to the owner's email when `otp_to_owner` is enabled or no recipients are set) before decryption.
   2. **Owner Approval (`owner_approval`)**: Pauses the download (`202 Accepted`) and notifies the owner (Dashboard banner + email link `/approve/{token}`) to click **Allow** or **Not Allow**.
-  3. **Offline Encrypted File (`offline_vault`, `backend/app/security/offline_vault.py`)**: Generates a standalone `<filename>.vault.html` encrypted with **AES-256-GCM** and unlocked offline using only the **RFC 6238 Offline 6-digit TOTP** (Google/Microsoft Authenticator QR code). Works 100% offline in any browser when shared via WhatsApp, Telegram, or email.
+  3. **Offline Encrypted File (`offline_vault`, `backend/app/security/offline_vault.py`)**: Generates a standalone `<filename>.vault.html` encrypted with **PBKDF2-HMAC-SHA256** (`310,000` iterations) + **AES-256-GCM** and unlocked offline using **both** the **File Password** (custom or auto-generated) and the **RFC 6238 Offline 6-digit TOTP** (Google/Microsoft Authenticator QR code). Works 100% offline in any browser when shared via WhatsApp, Telegram, or email.
 - **Multi-Recipient Sharing**:
   - Accepts one or multiple comma-separated recipient emails on upload and emails either the download link or the `.vault.html` attachment (`<= 18 MB`) to every listed recipient.
 - **Authentication, Abuse Prevention & Auditing (`backend/app/security/`)**:

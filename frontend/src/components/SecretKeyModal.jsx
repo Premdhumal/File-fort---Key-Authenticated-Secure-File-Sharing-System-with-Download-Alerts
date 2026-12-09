@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { AlertTriangle, Check, CheckCircle2, Copy, Download, Link2, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Copy, Download, KeyRound, Link2, ShieldCheck, X } from "lucide-react";
 import { downloadOfflineVault, formatBytes, formatDateTimeIST } from "../api/client";
 
 export default function SecretKeyModal({ uploadResult, onClose }) {
@@ -74,8 +74,8 @@ export default function SecretKeyModal({ uploadResult, onClose }) {
           <div className="alert alert-warning">
             <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
             <div>
-              <strong>Scan or save the Authenticator QR/Key now.</strong> It is shown <strong>ONCE</strong> so
-              you can generate 6-digit offline OTPs anytime.
+              <strong>Save the Password &amp; Authenticator QR/Key now.</strong> They are shown{" "}
+              <strong>ONCE</strong> and never stored on the server.
             </div>
           </div>
         )}
@@ -119,8 +119,26 @@ export default function SecretKeyModal({ uploadResult, onClose }) {
             </div>
 
             <div className="form-group">
+              <label className="form-label">2. File Password (Shown Once)</label>
+              <div className="copy-box" style={{ borderColor: "rgba(99, 102, 241, 0.5)" }}>
+                <KeyRound size={16} color="#818cf8" style={{ flexShrink: 0 }} />
+                <span className="mono" style={{ flex: 1, fontWeight: 600, color: "#c7d2fe" }}>
+                  {uploadResult.secret_key}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => copyText(uploadResult.secret_key, "key")}
+                >
+                  {copiedField === "key" ? <Check size={14} /> : <Copy size={14} />}
+                  {copiedField === "key" ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </div>
+
+            <div className="form-group">
               <label className="form-label">
-                2. Offline OTP Setup (Scan with Google / Microsoft Authenticator — Shown Once)
+                3. Offline OTP Setup (Scan with Google / Microsoft Authenticator — Shown Once)
               </label>
               <div
                 style={{

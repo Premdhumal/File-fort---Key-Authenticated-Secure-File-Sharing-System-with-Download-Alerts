@@ -316,7 +316,7 @@ def send_offline_vault_email(
             f"Attached Vault: {vault_filename}\n\n"
             "How to open (works 100% offline):\n"
             "1. Download the attached .vault.html file and open it in Chrome, Edge, Firefox, or Safari.\n"
-            "2. Enter the 6-digit Offline Authenticator OTP provided by the sender.\n"
+            "2. Enter the File Password and the 6-digit Offline Authenticator OTP provided by the sender.\n"
         )
         return send_email(
             recipient_email,

@@ -447,7 +447,9 @@ def test_offline_vault_encryption_and_totp_roundtrip(test_env, monkeypatch):
     import base64
     import json
     import re
+    from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
     from app.security.offline_vault import compute_totp_code, verify_totp_code
 
     client = test_env["client"]
@@ -473,12 +475,14 @@ def test_offline_vault_encryption_and_totp_roundtrip(test_env, monkeypatch):
         data={
             "recipient_email": "student1@example.com, student2@example.com",
             "verification_mode": "offline_vault",
+            "custom_password": "ResultPass#2026",
         },
     )
     assert up.status_code == 201
     data = up.json()
     assert data["verification_mode"] == "offline_vault"
     assert data["status"] == "offline"
+    assert data["secret_key"] == "ResultPass#2026"
     assert data["totp_secret"]
     assert data["totp_uri"].startswith("otpauth://totp/")
     assert data["offline_vault_filename"] == "result.pdf.vault.html"
@@ -489,20 +493,37 @@ def test_offline_vault_encryption_and_totp_roundtrip(test_env, monkeypatch):
     assert dl_vault.status_code == 200
     html_text = dl_vault.text
     assert payload_bytes.decode("latin1") not in html_text
+    assert data["totp_secret"] not in html_text
+    assert "ResultPass#2026" not in html_text
 
     match = re.search(r'<script id="vault-data" type="application/json">(.*?)</script>', html_text, re.S)
     assert match is not None
     vault = json.loads(match.group(1).replace("<\\/", "</"))
-    assert vault["v"] == 2
+    assert vault["v"] == 1
 
-    code = compute_totp_code(vault["totp_secret"])
-    assert verify_totp_code(vault["totp_secret"], code) is True
-    assert verify_totp_code(vault["totp_secret"], "000000") is False or code == "000000"
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=base64.b64decode(vault["salt"]),
+        iterations=vault["iterations"],
+    )
+    aes_key = kdf.derive(b"ResultPass#2026")
+    aesgcm = AESGCM(aes_key)
 
-    aesgcm = AESGCM(base64.b64decode(vault["aes_key"]))
+    decrypted_totp_secret = aesgcm.decrypt(
+        base64.b64decode(vault["iv_totp"]),
+        base64.b64decode(vault["totp_ct"]),
+        b"sv-offline-totp-v1",
+    ).decode("ascii")
+    assert decrypted_totp_secret == data["totp_secret"]
+
+    code = compute_totp_code(decrypted_totp_secret)
+    assert verify_totp_code(decrypted_totp_secret, code) is True
+    assert verify_totp_code(decrypted_totp_secret, "000000") is False or code == "000000"
+
     decrypted_file = aesgcm.decrypt(
         base64.b64decode(vault["iv_file"]),
         base64.b64decode(vault["file_ct"]),
-        b"sv-offline-file-v2",
+        b"sv-offline-file-v1",
     )
     assert decrypted_file == payload_bytes
