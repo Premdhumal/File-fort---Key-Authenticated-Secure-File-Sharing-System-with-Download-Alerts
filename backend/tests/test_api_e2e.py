@@ -87,11 +87,10 @@ def test_full_owner_to_recipient_e2e_flow(test_env, monkeypatch):
     assert upload.status_code == 201
     up_data = upload.json()
     assert up_data["original_filename"] == "report.pdf"
-    assert up_data["secret_key"]
-    secret_key = up_data["secret_key"]
+    assert up_data["secret_key"] is None
     dl_token = up_data["download_token"]
 
-    # Verify encrypted file on disk is NOT plaintext and raw secret key is NOT in DB
+    # Verify encrypted file on disk is NOT plaintext
     enc_files = list(storage_dir.glob("*.enc"))
     assert len(enc_files) == 1
     assert enc_files[0].read_bytes() != original_bytes
@@ -100,8 +99,7 @@ def test_full_owner_to_recipient_e2e_flow(test_env, monkeypatch):
     with SessionLocal() as db:
         sf = db.query(SharedFile).filter(SharedFile.id == up_data["id"]).first()
         assert sf is not None
-        assert sf.key_hash != secret_key
-        assert secret_key not in sf.key_hash
+        assert sf.wrapped_key is not None
 
     # Verify list endpoint never exposes secret_key
     listed = client.get("/api/files", headers=headers)
@@ -115,10 +113,10 @@ def test_full_owner_to_recipient_e2e_flow(test_env, monkeypatch):
     assert info.json()["status"] == "active"
     assert info.json()["one_time"] is True
 
-    # 4. Recipient submits secret key -> Email OTP challenge -> verifies OTP & downloads
+    # 4. Recipient requests Email OTP -> verifies OTP & downloads
     dl_prompt = client.post(
         f"/api/share/{dl_token}/download",
-        json={"secret_key": secret_key},
+        json={},
         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0.0.0 Safari/537.36"},
     )
     assert dl_prompt.status_code == 202
@@ -130,7 +128,7 @@ def test_full_owner_to_recipient_e2e_flow(test_env, monkeypatch):
 
     dl = client.post(
         f"/api/share/{dl_token}/download",
-        json={"secret_key": secret_key, "otp_code": otp_emails[0]["otp"]},
+        json={"otp_code": otp_emails[0]["otp"]},
         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0.0.0 Safari/537.36"},
     )
     assert dl.status_code == 200
@@ -149,7 +147,7 @@ def test_full_owner_to_recipient_e2e_flow(test_env, monkeypatch):
     # 5. One-time link cannot be downloaded a second time
     dl2 = client.post(
         f"/api/share/{dl_token}/download",
-        json={"secret_key": secret_key},
+        json={},
     )
     assert dl2.status_code == 410
 
@@ -201,7 +199,7 @@ def test_revoke_and_expiry_and_blocked_extension(test_env):
 
     dl_rev = client.post(
         f"/api/share/{up1['download_token']}/download",
-        json={"secret_key": up1["secret_key"]},
+        json={},
     )
     assert dl_rev.status_code == 410
 
@@ -219,7 +217,7 @@ def test_revoke_and_expiry_and_blocked_extension(test_env):
 
     dl_exp = client.post(
         f"/api/share/{up2['download_token']}/download",
-        json={"secret_key": up2["secret_key"]},
+        json={},
     )
     assert dl_exp.status_code == 410
     assert "expired" in dl_exp.json()["detail"].lower()

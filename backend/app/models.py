@@ -50,10 +50,10 @@ class SharedFile(Base):
     recipient_email = Column(Text, nullable=True)
 
     # Salted Argon2id hash of the secret key, plus per-file KDF salt and GCM nonce.
-    # Neither the raw secret key nor the derived AES-256 key is ever persisted.
     key_hash = Column(String(255), nullable=False)
     kdf_salt = Column(String(64), nullable=False)
     nonce = Column(String(64), nullable=False)
+    wrapped_key = Column(Text, nullable=True)
 
     expires_at = Column(DateTime(timezone=True), nullable=False)
     one_time = Column(Boolean, default=False, nullable=False)

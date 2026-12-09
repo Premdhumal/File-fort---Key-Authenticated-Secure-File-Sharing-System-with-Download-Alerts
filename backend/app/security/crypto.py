@@ -84,3 +84,30 @@ def decrypt_file_bytes(
     aes_key = derive_aes_key(secret_key, kdf_salt)
     aesgcm = AESGCM(aes_key)
     return aesgcm.decrypt(nonce, ciphertext, file_id.encode("utf-8"))
+
+
+def _derive_server_wrap_key(server_secret: str, file_id: str) -> bytes:
+    hkdf = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=file_id.encode("utf-8"),
+        info=b"secure-file-share-server-wrap-v1",
+    )
+    return hkdf.derive(server_secret.encode("utf-8"))
+
+
+def wrap_secret_key(secret_key: str, server_secret: str, file_id: str) -> str:
+    """Encrypt the per-file secret key with a server wrapping key for key-less OTP/approval flows."""
+    wrap_key = _derive_server_wrap_key(server_secret, file_id)
+    nonce = secrets.token_bytes(12)
+    ct = AESGCM(wrap_key).encrypt(nonce, secret_key.encode("utf-8"), file_id.encode("utf-8"))
+    return f"{base64.b64encode(nonce).decode('ascii')}.{base64.b64encode(ct).decode('ascii')}"
+
+
+def unwrap_secret_key(wrapped_key: str, server_secret: str, file_id: str) -> str:
+    """Unwrap the per-file secret key encrypted by `wrap_secret_key`."""
+    nonce_b64, ct_b64 = wrapped_key.split(".", 1)
+    wrap_key = _derive_server_wrap_key(server_secret, file_id)
+    nonce = base64.b64decode(nonce_b64.encode("ascii"))
+    ct = base64.b64decode(ct_b64.encode("ascii"))
+    return AESGCM(wrap_key).decrypt(nonce, ct, file_id.encode("utf-8")).decode("utf-8")

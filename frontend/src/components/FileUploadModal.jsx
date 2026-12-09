@@ -15,7 +15,6 @@ export default function FileUploadModal({ onClose, onUploaded }) {
   const [oneTime, setOneTime] = useState(false);
   const [verificationMode, setVerificationMode] = useState("otp");
   const [otpToOwner, setOtpToOwner] = useState(false);
-  const [customPassword, setCustomPassword] = useState("");
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -85,11 +84,6 @@ export default function FileUploadModal({ onClose, onUploaded }) {
       }
     }
 
-    if (customPassword.trim() && (customPassword.trim().length < 8 || customPassword.trim().length > 128)) {
-      setError("Custom password must be between 8 and 128 characters.");
-      return;
-    }
-
     const resolvedExpiry =
       expiryPreset === "custom" ? Number.parseInt(customExpiryMinutes, 10) : Number.parseInt(expiryPreset, 10);
     if (!Number.isInteger(resolvedExpiry) || resolvedExpiry < 1 || resolvedExpiry > 43200) {
@@ -109,9 +103,6 @@ export default function FileUploadModal({ onClose, onUploaded }) {
       formData.append("one_time", String(verificationMode === "offline_vault" ? false : oneTime));
       formData.append("verification_mode", verificationMode);
       formData.append("otp_to_owner", String(otpToOwner));
-      if (customPassword.trim()) {
-        formData.append("custom_password", customPassword.trim());
-      }
 
       const result = await apiFetch("/api/files/upload", {
         method: "POST",
@@ -203,10 +194,10 @@ export default function FileUploadModal({ onClose, onUploaded }) {
             </select>
             <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: 4 }}>
               {verificationMode === "offline_vault"
-                ? "Creates a standalone .vault.html file you can send on WhatsApp/Telegram. Unlocks offline with password + Authenticator 6-digit OTP."
+                ? "Creates a standalone .vault.html file you can send on WhatsApp/Telegram. Unlocks offline with your Authenticator 6-digit OTP."
                 : verificationMode === "owner_approval"
-                  ? "Recipient waits for you to click Allow or Not Allow from Dashboard or email."
-                  : "Recipient enters the password/secret key and verifies a 6-digit Email OTP."}
+                  ? "Recipient clicks the link and waits for you to click Allow or Not Allow from Dashboard or email."
+                  : "Recipient clicks the link and verifies a 6-digit Email OTP before downloading."}
             </div>
           </div>
 
@@ -270,22 +261,8 @@ export default function FileUploadModal({ onClose, onUploaded }) {
             <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: 4 }}>
               {verificationMode === "offline_vault"
                 ? "If provided, the encrypted .vault.html file is also emailed to all recipients above."
-                : "If provided, the download link is automatically emailed to every recipient (without the password)."}
+                : "If provided, the download link is automatically emailed to every recipient."}
             </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label" htmlFor="customPasswordInput">
-              Custom File Password (optional — min 8 chars, leave blank to auto-generate)
-            </label>
-            <input
-              id="customPasswordInput"
-              type="text"
-              className="input mono"
-              placeholder="Leave blank for a random high-entropy secret key"
-              value={customPassword}
-              onChange={(e) => setCustomPassword(e.target.value)}
-            />
           </div>
 
           {verificationMode === "otp" && (recipientEmails.length > 0 || emailInput.trim()) && (

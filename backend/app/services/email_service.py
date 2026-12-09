@@ -241,7 +241,7 @@ def send_lockout_alert(
     browser_device = format_browser_device(user_agent)
     body = (
         f"Security Alert: Your shared file '{filename}' has been LOCKED after "
-        f"{max_attempts} consecutive failed secret key attempts.\n\n"
+        f"{max_attempts} consecutive failed verification attempts.\n\n"
         f"Last attempt time: {ist_now}\n"
         f"IP Address: {ip_address}\n"
         f"Browser/Device: {browser_device}\n\n"
@@ -285,9 +285,9 @@ def send_share_link_email(
     ist_exp = expires_at_utc.astimezone(IST).strftime("%Y-%m-%d %I:%M:%S %p (IST)")
 
     if verification_mode == "owner_approval":
-        extra_step = "After entering the password/secret key, the owner will be asked to Allow or Deny your download."
+        extra_step = "Click the link below to request Owner Approval (Allow / Not Allow) to download."
     else:
-        extra_step = "After entering the password/secret key, a 6-digit Email OTP verification will be required."
+        extra_step = "Click the link below and verify with a 6-digit Email OTP to download."
 
     body = (
         f"{owner_name} has shared an encrypted file with you via SecureVault.\n\n"
@@ -295,8 +295,6 @@ def send_share_link_email(
         f"Download Link: {share_url}\n"
         f"Link Mode: {'One-time download' if one_time else 'Standard link'}\n"
         f"Expires: {ist_exp}\n\n"
-        "For security, the File Password / Secret Key is NOT included in this email. "
-        "Ask the sender for it separately.\n"
         f"{extra_step}\n"
     )
     subject = f"Encrypted File Shared With You: '{filename}'"
@@ -318,7 +316,7 @@ def send_offline_vault_email(
             f"Attached Vault: {vault_filename}\n\n"
             "How to open (works 100% offline):\n"
             "1. Download the attached .vault.html file and open it in Chrome, Edge, Firefox, or Safari.\n"
-            "2. Enter the File Password and the 6-digit Offline Authenticator OTP provided separately by the sender.\n"
+            "2. Enter the 6-digit Offline Authenticator OTP provided by the sender.\n"
         )
         return send_email(
             recipient_email,
@@ -346,7 +344,7 @@ def send_approval_request_email(
     ist_now = datetime.now(timezone.utc).astimezone(IST).strftime("%Y-%m-%d %I:%M:%S %p (IST)")
     browser_device = format_browser_device(user_agent)
     body = (
-        f"A recipient entered the valid secret key for '{filename}' and is waiting for your approval.\n\n"
+        f"A recipient requested download access for '{filename}' and is waiting for your approval.\n\n"
         f"Request Time: {ist_now}\n"
         f"IP Address: {ip_address}\n"
         f"Browser/Device: {browser_device}\n\n"

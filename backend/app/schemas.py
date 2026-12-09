@@ -41,7 +41,7 @@ class FileUploadResponse(BaseModel):
     content_type: str
     download_token: str
     share_url: str
-    secret_key: str  # Returned ONCE on upload; never stored or retrievable again
+    secret_key: Optional[str] = None
     recipient_email: Optional[str] = None
     recipient_emails: List[str] = []
     expires_at: datetime
@@ -110,7 +110,7 @@ class ShareInfoResponse(BaseModel):
 
 
 class ShareDownloadRequest(BaseModel):
-    secret_key: str = Field(..., min_length=8, max_length=256)
+    secret_key: Optional[str] = Field(default=None, max_length=256)
     otp_code: Optional[str] = Field(default=None, min_length=6, max_length=6)
     approval_id: Optional[str] = Field(default=None, max_length=64)
 

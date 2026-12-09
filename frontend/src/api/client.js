@@ -41,8 +41,8 @@ export async function apiFetch(path, options = {}) {
   return data;
 }
 
-export async function downloadSharedFile(token, secretKey, otpCode = null, approvalId = null) {
-  const body = { secret_key: secretKey };
+export async function downloadSharedFile(token, otpCode = null, approvalId = null) {
+  const body = {};
   if (otpCode) {
     body.otp_code = otpCode;
   }

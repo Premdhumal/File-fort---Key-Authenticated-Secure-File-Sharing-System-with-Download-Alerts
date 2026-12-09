@@ -22,7 +22,12 @@ from app.schemas import (
     ShareDownloadRequest,
     ShareInfoResponse,
 )
-from app.security.crypto import decrypt_file_bytes, generate_download_token, verify_secret_key
+from app.security.crypto import (
+    decrypt_file_bytes,
+    generate_download_token,
+    unwrap_secret_key,
+    verify_secret_key,
+)
 from app.security.rate_limit import rate_limiter
 from app.security.risk import (
     assess_download_risk,
@@ -257,57 +262,70 @@ def download_shared_file(
 
     now = utc_now()
 
-    # 1. Verify secret key against salted Argon2id hash
-    if not verify_secret_key(payload.secret_key.strip(), shared_file.key_hash):
-        shared_file.failed_attempts += 1
-        db.add(
-            AuditLog(
-                file_id=shared_file.id,
-                owner_id=shared_file.owner_id,
-                event_type="FAILED_KEY_ATTEMPT",
-                timestamp=now,
-                ip_address=client_ip,
-                user_agent=user_agent,
-                details=f"Failed attempt {shared_file.failed_attempts}/{settings.MAX_FAILED_ATTEMPTS}",
+    # 1. Resolve decryption key (unwrapped automatically for key-less links, or verified for legacy links)
+    if shared_file.wrapped_key:
+        try:
+            resolved_secret_key = unwrap_secret_key(
+                shared_file.wrapped_key, settings.JWT_SECRET_KEY, shared_file.id
             )
-        )
-
-        if shared_file.failed_attempts >= settings.MAX_FAILED_ATTEMPTS:
-            shared_file.is_locked = True
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to unwrap file encryption key.",
+            ) from exc
+    else:
+        submitted_key = (payload.secret_key or "").strip()
+        if not submitted_key or not verify_secret_key(submitted_key, shared_file.key_hash):
+            shared_file.failed_attempts += 1
             db.add(
                 AuditLog(
                     file_id=shared_file.id,
                     owner_id=shared_file.owner_id,
-                    event_type="LINK_LOCKED",
+                    event_type="FAILED_KEY_ATTEMPT",
                     timestamp=now,
                     ip_address=client_ip,
                     user_agent=user_agent,
-                    details="Link locked after 5 failed secret key attempts",
+                    details=f"Failed attempt {shared_file.failed_attempts}/{settings.MAX_FAILED_ATTEMPTS}",
                 )
             )
-            db.commit()
-            background_tasks.add_task(
-                send_lockout_alert,
-                owner.email,
-                shared_file.original_filename,
-                client_ip,
-                user_agent,
-                settings.MAX_FAILED_ATTEMPTS,
-            )
-            return JSONResponse(
-                status_code=status.HTTP_423_LOCKED,
-                content={
-                    "detail": "Maximum failed attempts reached. This link is now locked and the owner has been alerted."
-                },
-                background=background_tasks,
-            )
 
-        db.commit()
-        remaining = settings.MAX_FAILED_ATTEMPTS - shared_file.failed_attempts
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Invalid secret key. {remaining} attempt(s) remaining before lockout.",
-        )
+            if shared_file.failed_attempts >= settings.MAX_FAILED_ATTEMPTS:
+                shared_file.is_locked = True
+                db.add(
+                    AuditLog(
+                        file_id=shared_file.id,
+                        owner_id=shared_file.owner_id,
+                        event_type="LINK_LOCKED",
+                        timestamp=now,
+                        ip_address=client_ip,
+                        user_agent=user_agent,
+                        details="Link locked after 5 failed verification attempts",
+                    )
+                )
+                db.commit()
+                background_tasks.add_task(
+                    send_lockout_alert,
+                    owner.email,
+                    shared_file.original_filename,
+                    client_ip,
+                    user_agent,
+                    settings.MAX_FAILED_ATTEMPTS,
+                )
+                return JSONResponse(
+                    status_code=status.HTTP_423_LOCKED,
+                    content={
+                        "detail": "Maximum failed attempts reached. This link is now locked and the owner has been alerted."
+                    },
+                    background=background_tasks,
+                )
+
+            db.commit()
+            remaining = settings.MAX_FAILED_ATTEMPTS - shared_file.failed_attempts
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Invalid secret key. {remaining} attempt(s) remaining before lockout.",
+            )
+        resolved_secret_key = submitted_key
 
     # 2. Verification policy: Owner Allow/Not Allow OR Email OTP (always or risk-based)
     used_approval: DownloadApproval | None = None
@@ -504,12 +522,12 @@ def download_shared_file(
         if not challenge:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No active OTP challenge found. Submit secret key again to request a code.",
+                detail="No active OTP challenge found. Request a new code first.",
             )
         if now >= ensure_utc(challenge.expires_at):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="OTP has expired. Submit your secret key again to receive a new code.",
+                detail="OTP has expired. Request a new verification code.",
             )
         if challenge.attempts >= 5:
             raise HTTPException(
@@ -518,6 +536,7 @@ def download_shared_file(
             )
         if not verify_otp(payload.otp_code.strip(), challenge.otp_hash):
             challenge.attempts += 1
+            shared_file.failed_attempts += 1
             db.add(
                 AuditLog(
                     file_id=shared_file.id,
@@ -526,13 +545,43 @@ def download_shared_file(
                     timestamp=now,
                     ip_address=client_ip,
                     user_agent=user_agent,
-                    details=f"Invalid OTP attempt ({challenge.attempts}/5)",
+                    details=f"Invalid OTP attempt ({shared_file.failed_attempts}/{settings.MAX_FAILED_ATTEMPTS})",
                 )
             )
+            if shared_file.failed_attempts >= settings.MAX_FAILED_ATTEMPTS:
+                shared_file.is_locked = True
+                db.add(
+                    AuditLog(
+                        file_id=shared_file.id,
+                        owner_id=shared_file.owner_id,
+                        event_type="LINK_LOCKED",
+                        timestamp=now,
+                        ip_address=client_ip,
+                        user_agent=user_agent,
+                        details="Link locked after 5 failed OTP attempts",
+                    )
+                )
+                db.commit()
+                background_tasks.add_task(
+                    send_lockout_alert,
+                    owner.email,
+                    shared_file.original_filename,
+                    client_ip,
+                    user_agent,
+                    settings.MAX_FAILED_ATTEMPTS,
+                )
+                return JSONResponse(
+                    status_code=status.HTTP_423_LOCKED,
+                    content={
+                        "detail": "Maximum failed attempts reached. This link is now locked and the owner has been alerted."
+                    },
+                    background=background_tasks,
+                )
             db.commit()
+            remaining = settings.MAX_FAILED_ATTEMPTS - shared_file.failed_attempts
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Invalid OTP verification code.",
+                detail=f"Invalid OTP verification code. {remaining} attempt(s) remaining before lockout.",
             )
 
         challenge.is_used = True
@@ -560,7 +609,7 @@ def download_shared_file(
     try:
         plaintext = decrypt_file_bytes(
             ciphertext=ciphertext,
-            secret_key=payload.secret_key.strip(),
+            secret_key=resolved_secret_key,
             kdf_salt_b64=shared_file.kdf_salt,
             nonce_b64=shared_file.nonce,
             file_id=shared_file.id,

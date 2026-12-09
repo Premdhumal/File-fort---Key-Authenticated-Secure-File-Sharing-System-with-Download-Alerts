@@ -8,17 +8,17 @@ A full-stack zero-knowledge encrypted file sharing web application built with **
 
 SecureVault separates **encrypted storage**, **key verification**, and **key distribution** so that neither the server nor the database can decrypt stored files without the recipient's secret key/password:
 
-- **Zero-Knowledge Encryption at Rest (`backend/app/security/crypto.py`)**:
-  1. On upload, the owner can specify a **custom password** or let the backend generate a 192-bit random `secret_key` (returned **once** and never saved), alongside a 256-bit random `download_token`.
-  2. A 256-bit AES key is derived from `secret_key` and a per-file 16-byte `kdf_salt` using **HKDF-SHA256**.
+- **AES-256-GCM Encryption at Rest (`backend/app/security/crypto.py`)**:
+  1. On upload, the backend generates a random 192-bit per-file key and a 256-bit random `download_token`.
+  2. A 256-bit AES key is derived using **HKDF-SHA256** with a per-file 16-byte `kdf_salt`.
   3. The file is encrypted using **AES-256-GCM** with a unique 96-bit `nonce` per file and the file UUID bound as Associated Authenticated Data (AAD). Only the encrypted `.enc` blob is written to disk.
-  4. A salted **Argon2id** hash of `secret_key` is stored in SQLite for constant-time key verification.
+  4. The per-file key is encrypted/wrapped via `wrap_secret_key` (`AES-256-GCM` with HKDF server wrapping key) so recipients unlock files purely through **Email OTP** or **Owner Allow / Not Allow** without typing a separate file password.
 - **Three Protection & Verification Modes**:
-  1. **Email OTP (`otp`)**: After verifying the secret key/password, sends a 6-digit Email OTP (to all specified recipients, or to the owner's email when `otp_to_owner` is enabled or no recipients are set) before decryption.
-  2. **Owner Approval (`owner_approval`)**: After verifying the secret key/password, pauses the download (`202 Accepted`) and notifies the owner (Dashboard banner + email link `/approve/{token}`) to click **Allow** or **Not Allow**.
-  3. **Offline Encrypted File (`offline_vault`, `backend/app/security/offline_vault.py`)**: Generates a standalone `<filename>.vault.html` encrypted with **PBKDF2-HMAC-SHA256** (`310,000` iterations) + **AES-256-GCM** + **RFC 6238 Offline 6-digit TOTP** (Google/Microsoft Authenticator QR code). Works 100% offline in any browser when shared via WhatsApp, Telegram, or email.
+  1. **Email OTP (`otp`)**: Sends a 6-digit Email OTP (to all specified recipients, or to the owner's email when `otp_to_owner` is enabled or no recipients are set) before decryption.
+  2. **Owner Approval (`owner_approval`)**: Pauses the download (`202 Accepted`) and notifies the owner (Dashboard banner + email link `/approve/{token}`) to click **Allow** or **Not Allow**.
+  3. **Offline Encrypted File (`offline_vault`, `backend/app/security/offline_vault.py`)**: Generates a standalone `<filename>.vault.html` encrypted with **AES-256-GCM** and unlocked offline using only the **RFC 6238 Offline 6-digit TOTP** (Google/Microsoft Authenticator QR code). Works 100% offline in any browser when shared via WhatsApp, Telegram, or email.
 - **Multi-Recipient Sharing**:
-  - Accepts one or multiple comma-separated recipient emails on upload and emails either the download link (without the password/key) or the `.vault.html` attachment (`<= 18 MB`) to every listed recipient.
+  - Accepts one or multiple comma-separated recipient emails on upload and emails either the download link or the `.vault.html` attachment (`<= 18 MB`) to every listed recipient.
 - **Authentication, Abuse Prevention & Auditing (`backend/app/security/`)**:
   - Owner registration/login uses **bcrypt** password hashing and signed **JWT** bearer tokens.
   - Sliding-window **rate limiter** on the public key-entry endpoint (`429 Too Many Requests`).
@@ -44,44 +44,36 @@ sequenceDiagram
     Owner->>UI: Register / Login (JWT + bcrypt)
     Owner->>UI: Upload file + mode (OTP / Allow-Deny / Offline Vault) + recipient email(s)
     UI->>API: POST /api/files/upload
-    API->>API: Encrypt with AES-256-GCM (custom password or random secret_key)
-    API->>DB: Save .enc or .vault.html, Argon2id(secret_key), UPLOAD audit log
+    API->>API: Encrypt with AES-256-GCM & wrap key (or build .vault.html + TOTP)
+    API->>DB: Save .enc or .vault.html, UPLOAD audit log
     opt Recipient email(s) provided
         API->>SMTP: Email share link (or .vault.html) to all recipients
     end
-    API-->>UI: Return share_url + secret_key (+ TOTP QR if offline_vault) SHOWN ONCE
-
-    Owner-->>Recipient: Share password/key via separate channel
+    API-->>UI: Return share_url (+ TOTP QR if offline_vault)
 
     Recipient->>UI: Open /share/{token} (no login required)
-    Recipient->>UI: Enter secret_key
+    Recipient->>UI: Request OTP or Owner Approval
     UI->>API: POST /api/share/{token}/download
-    API->>API: Rate limit + status check + Argon2id verify
+    API->>API: Rate limit + status check
 
-    alt Wrong secret_key
-        API->>DB: Increment failed_attempts + log FAILED_KEY_ATTEMPT
-        alt 5 failed attempts
+    alt mode == owner_approval
+        API->>DB: Create pending DownloadApproval
+        API->>SMTP: Email Allow / Not Allow link to Owner
+        API-->>UI: 202 Approval Required (UI polls until Allow/Deny)
+    else mode == otp
+        API->>DB: Store hashed 6-digit OtpChallenge
+        API->>SMTP: Email 6-digit OTP
+        API-->>UI: 202 OTP Required -> Recipient submits OTP
+        alt Wrong OTP 5 times
             API->>DB: Set is_locked=True + log LINK_LOCKED
             API->>SMTP: Send Lockout Alert email to Owner
             API-->>UI: 423 Locked
-        else < 5 attempts
-            API-->>UI: 403 Invalid key (attempts remaining)
         end
-    else Valid secret_key
-        alt mode == owner_approval
-            API->>DB: Create pending DownloadApproval
-            API->>SMTP: Email Allow / Not Allow link to Owner
-            API-->>UI: 202 Approval Required (UI polls until Allow/Deny)
-        else mode == otp
-            API->>DB: Store hashed 6-digit OtpChallenge
-            API->>SMTP: Email 6-digit OTP
-            API-->>UI: 202 OTP Required -> Recipient submits OTP
-        end
-        API->>DB: Read .enc blob, verify GCM tag & decrypt in memory
-        API->>DB: Increment download_count + log DOWNLOAD_SUCCESS
-        API->>SMTP: Email Owner (IST timestamp, IP, browser/device)
-        API-->>UI: Stream decrypted file
     end
+    API->>DB: Unwrap key, verify GCM tag & decrypt in memory
+    API->>DB: Increment download_count + log DOWNLOAD_SUCCESS
+    API->>SMTP: Email Owner (IST timestamp, IP, browser/device)
+    API-->>UI: Stream decrypted file
 ```
 
 ---

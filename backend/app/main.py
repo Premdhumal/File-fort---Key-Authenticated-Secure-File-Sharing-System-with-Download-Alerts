@@ -35,6 +35,10 @@ def _ensure_sqlite_columns() -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE shared_files ADD COLUMN otp_to_owner BOOLEAN NOT NULL DEFAULT 0"
             )
+        if cols and "wrapped_key" not in cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE shared_files ADD COLUMN wrapped_key TEXT"
+            )
 
 
 @asynccontextmanager

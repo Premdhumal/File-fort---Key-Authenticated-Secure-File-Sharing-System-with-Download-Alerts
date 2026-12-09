@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { AlertTriangle, Check, CheckCircle2, Copy, Download, KeyRound, Link2, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Copy, Download, Link2, ShieldCheck, X } from "lucide-react";
 import { downloadOfflineVault, formatBytes, formatDateTimeIST } from "../api/client";
 
 export default function SecretKeyModal({ uploadResult, onClose }) {
@@ -50,7 +50,7 @@ export default function SecretKeyModal({ uploadResult, onClose }) {
       <div className="card modal">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <KeyRound size={20} color="#818cf8" />
+            <ShieldCheck size={20} color="#818cf8" />
             <h2 style={{ fontSize: "1.15rem", fontWeight: 700 }}>
               {isOffline ? "Offline Encrypted Vault Ready" : "File Encrypted & Ready to Share"}
             </h2>
@@ -70,13 +70,15 @@ export default function SecretKeyModal({ uploadResult, onClose }) {
           </div>
         )}
 
-        <div className="alert alert-warning">
-          <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div>
-            <strong>Save {isOffline ? "the Password & Authenticator QR/Key" : "this Secret Key"} right now.</strong>{" "}
-            It is shown <strong>ONCE</strong> and is never stored on the server.
+        {isOffline && (
+          <div className="alert alert-warning">
+            <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+            <div>
+              <strong>Scan or save the Authenticator QR/Key now.</strong> It is shown <strong>ONCE</strong> so
+              you can generate 6-digit offline OTPs anytime.
+            </div>
           </div>
-        </div>
+        )}
 
         <div style={{ marginBottom: 16, fontSize: "0.88rem", color: "var(--text-muted)" }}>
           <div>
@@ -88,7 +90,11 @@ export default function SecretKeyModal({ uploadResult, onClose }) {
                 <strong>Expires:</strong> {formatDateTimeIST(uploadResult.expires_at)}
               </div>
               <div>
-                <strong>Mode:</strong> {uploadResult.one_time ? "One-time download" : "Multi-download until expiry"}
+                <strong>Verification:</strong>{" "}
+                {uploadResult.verification_mode === "owner_approval"
+                  ? "Owner Approval (Allow / Not Allow)"
+                  : "Email OTP (6-digit code)"}
+                {uploadResult.one_time ? " • One-time download" : ""}
               </div>
             </>
           )}
@@ -113,26 +119,8 @@ export default function SecretKeyModal({ uploadResult, onClose }) {
             </div>
 
             <div className="form-group">
-              <label className="form-label">2. File Password (Shown Once)</label>
-              <div className="copy-box" style={{ borderColor: "rgba(99, 102, 241, 0.5)" }}>
-                <KeyRound size={16} color="#818cf8" style={{ flexShrink: 0 }} />
-                <span className="mono" style={{ flex: 1, fontWeight: 600, color: "#c7d2fe" }}>
-                  {uploadResult.secret_key}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => copyText(uploadResult.secret_key, "key")}
-                >
-                  {copiedField === "key" ? <Check size={14} /> : <Copy size={14} />}
-                  {copiedField === "key" ? "Copied" : "Copy"}
-                </button>
-              </div>
-            </div>
-
-            <div className="form-group">
               <label className="form-label">
-                3. Offline OTP Setup (Scan with Google / Microsoft Authenticator — Shown Once)
+                2. Offline OTP Setup (Scan with Google / Microsoft Authenticator — Shown Once)
               </label>
               <div
                 style={{
@@ -176,48 +164,28 @@ export default function SecretKeyModal({ uploadResult, onClose }) {
             </div>
           </>
         ) : (
-          <>
-            <div className="form-group">
-              <label className="form-label">1. Shareable Download Link</label>
-              <div className="copy-box">
-                <Link2 size={16} color="#94a3b8" style={{ flexShrink: 0 }} />
-                <span className="mono" style={{ flex: 1 }}>
-                  {shareUrl}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => copyText(shareUrl, "link")}
-                >
-                  {copiedField === "link" ? <Check size={14} /> : <Copy size={14} />}
-                  {copiedField === "link" ? "Copied" : "Copy"}
-                </button>
-              </div>
+          <div className="form-group">
+            <label className="form-label">Shareable Download Link</label>
+            <div className="copy-box">
+              <Link2 size={16} color="#94a3b8" style={{ flexShrink: 0 }} />
+              <span className="mono" style={{ flex: 1 }}>
+                {shareUrl}
+              </span>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => copyText(shareUrl, "link")}
+              >
+                {copiedField === "link" ? <Check size={14} /> : <Copy size={14} />}
+                {copiedField === "link" ? "Copied" : "Copy Link"}
+              </button>
             </div>
-
-            <div className="form-group">
-              <label className="form-label">2. File Password / Secret Key (Shown Once)</label>
-              <div className="copy-box" style={{ borderColor: "rgba(99, 102, 241, 0.5)" }}>
-                <KeyRound size={16} color="#818cf8" style={{ flexShrink: 0 }} />
-                <span className="mono" style={{ flex: 1, fontWeight: 600, color: "#c7d2fe" }}>
-                  {uploadResult.secret_key}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => copyText(uploadResult.secret_key, "key")}
-                >
-                  {copiedField === "key" ? <Check size={14} /> : <Copy size={14} />}
-                  {copiedField === "key" ? "Copied" : "Copy Key"}
-                </button>
-              </div>
-            </div>
-          </>
+          </div>
         )}
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 20 }}>
           <button type="button" className="btn btn-primary" onClick={onClose}>
-            {isOffline ? "Done" : "I Have Saved the Key"}
+            Done
           </button>
         </div>
       </div>

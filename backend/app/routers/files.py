@@ -30,6 +30,7 @@ from app.security.crypto import (
     generate_download_token,
     generate_secret_key,
     hash_secret_key,
+    wrap_secret_key,
 )
 from app.security.offline_vault import (
     build_offline_vault_html,
@@ -125,12 +126,11 @@ async def upload_file(
     one_time: bool = Form(default=False),
     verification_mode: str = Form(default="otp"),
     otp_to_owner: bool = Form(default=False),
-    custom_password: Optional[str] = Form(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
-    Encrypt an uploaded file with AES-256-GCM using a custom password or generated secret key.
+    Encrypt an uploaded file with AES-256-GCM at rest.
     Supports Email OTP, Owner Allow/Deny Approval, and Offline Encrypted File (.vault.html + TOTP).
     """
     settings = get_settings()
@@ -151,15 +151,7 @@ async def upload_file(
     recipient_list = parse_recipient_emails(recipient_email)
     joined_recipients = ", ".join(recipient_list) if recipient_list else None
 
-    if custom_password and custom_password.strip():
-        secret_key = custom_password.strip()
-        if len(secret_key) < 8 or len(secret_key) > 128:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Custom password must be between 8 and 128 characters.",
-            )
-    else:
-        secret_key = generate_secret_key()
+    secret_key = generate_secret_key()
 
     filename, content_type, plaintext = await read_validated_upload(
         file, settings.max_file_size_bytes
@@ -173,6 +165,7 @@ async def upload_file(
     totp_uri: Optional[str] = None
     offline_vault_filename: Optional[str] = None
     vault_bytes: Optional[bytes] = None
+    wrapped_key: Optional[str] = None
 
     if cleaned_mode == "offline_vault":
         totp_secret = generate_totp_secret()
@@ -181,7 +174,6 @@ async def upload_file(
             plaintext=plaintext,
             filename=filename,
             content_type=content_type,
-            password=secret_key,
             totp_secret_b32=totp_secret,
         )
         vault_bytes = vault_html.encode("utf-8")
@@ -194,6 +186,7 @@ async def upload_file(
         ciphertext, kdf_salt_b64, nonce_b64 = encrypt_file_bytes(plaintext, secret_key, file_id)
         stored_filename = f"{file_id}.enc"
         (settings.storage_path / stored_filename).write_bytes(ciphertext)
+        wrapped_key = wrap_secret_key(secret_key, settings.JWT_SECRET_KEY, file_id)
 
     now = utc_now()
     expires_at = now + timedelta(minutes=expiry_minutes)
@@ -210,6 +203,7 @@ async def upload_file(
         key_hash=key_hash,
         kdf_salt=kdf_salt_b64,
         nonce=nonce_b64,
+        wrapped_key=wrapped_key,
         expires_at=expires_at,
         one_time=one_time,
         verification_mode=cleaned_mode,
@@ -278,7 +272,7 @@ async def upload_file(
         content_type=shared_file.content_type,
         download_token=shared_file.download_token,
         share_url=share_url,
-        secret_key=secret_key,
+        secret_key=None,
         recipient_email=shared_file.recipient_email,
         recipient_emails=recipient_list,
         expires_at=shared_file.expires_at,

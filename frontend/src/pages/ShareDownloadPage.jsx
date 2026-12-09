@@ -5,11 +5,11 @@ import {
   CheckCircle2,
   Clock,
   Download,
-  Eye,
-  EyeOff,
   FileLock2,
   KeyRound,
+  Mail,
   ShieldAlert,
+  ShieldCheck,
 } from "lucide-react";
 import {
   apiFetch,
@@ -24,8 +24,6 @@ export default function ShareDownloadPage() {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState("");
 
-  const [secretKey, setSecretKey] = useState("");
-  const [showKey, setShowKey] = useState(false);
   const [otpChallenge, setOtpChallenge] = useState(null);
   const [otpCode, setOtpCode] = useState("");
   const [approvalChallenge, setApprovalChallenge] = useState(null);
@@ -78,7 +76,6 @@ export default function ShareDownloadPage() {
           try {
             const dl = await downloadSharedFile(
               token,
-              secretKey.trim(),
               null,
               approvalChallenge.approval_id
             );
@@ -103,7 +100,7 @@ export default function ShareDownloadPage() {
           setActionError("Access denied: the file owner did not allow this download.");
         } else if (res.status === "expired") {
           setApprovalChallenge(null);
-          setActionError("Approval request expired. Submit your secret key again to request access.");
+          setActionError("Approval request expired. Click below to request access again.");
         }
       } catch {
         // Retry on next interval
@@ -115,17 +112,13 @@ export default function ShareDownloadPage() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [approvalChallenge, token, secretKey, info?.original_filename, loadShareInfo]);
+  }, [approvalChallenge, token, info?.original_filename, loadShareInfo]);
 
   const handleDownload = async (e) => {
     e.preventDefault();
     setActionError("");
     setSuccessMessage("");
 
-    if (!secretKey.trim()) {
-      setActionError("Please enter the secret key.");
-      return;
-    }
     if (otpChallenge && !/^\d{6}$/.test(otpCode.trim())) {
       setActionError("Please enter the 6-digit OTP verification code.");
       return;
@@ -135,7 +128,6 @@ export default function ShareDownloadPage() {
     try {
       const result = await downloadSharedFile(
         token,
-        secretKey.trim(),
         otpChallenge ? otpCode.trim() : null
       );
 
@@ -155,7 +147,7 @@ export default function ShareDownloadPage() {
         await loadShareInfo();
       }
     } catch (err) {
-      if (otpChallenge && (err.status === 400 || err.status === 429)) {
+      if (otpChallenge && (err.status === 400 || err.status === 429 || err.status === 423)) {
         setOtpChallenge(null);
         setOtpCode("");
       }
@@ -196,12 +188,14 @@ export default function ShareDownloadPage() {
     info.status === "revoked"
       ? "This link was revoked by the file owner."
       : info.status === "locked"
-        ? "This link has been locked after 5 failed secret key attempts."
+        ? "This link has been locked after 5 failed verification attempts."
         : info.status === "expired"
           ? "This link has expired."
           : info.status === "downloaded"
             ? "This one-time download link has already been used."
             : null;
+
+  const isApprovalMode = info.verification_mode === "owner_approval";
 
   return (
     <div className="auth-wrapper">
@@ -230,17 +224,18 @@ export default function ShareDownloadPage() {
           <div style={{ color: "var(--text-muted)" }}>
             Size: <strong>{formatBytes(info.file_size)}</strong> •{" "}
             {info.one_time ? "One-time download" : "Standard link"}
-            {info.verification_mode === "otp" && " • Email OTP required"}
-            {info.verification_mode === "owner_approval" && " • Owner Allow / Not Allow required"}
+            {isApprovalMode ? " • Owner Allow / Not Allow" : " • Email OTP verification"}
           </div>
           <div style={{ color: "var(--text-muted)", marginTop: 2 }}>
             Expires: {formatDateTimeIST(info.expires_at)}
           </div>
-          <div style={{ color: "var(--text-muted)", marginTop: 2 }}>
-            Attempts remaining:{" "}
-            <strong>{Math.max(0, info.max_attempts - info.failed_attempts)}</strong> /{" "}
-            {info.max_attempts}
-          </div>
+          {!isApprovalMode && (
+            <div style={{ color: "var(--text-muted)", marginTop: 2 }}>
+              Attempts remaining:{" "}
+              <strong>{Math.max(0, info.max_attempts - info.failed_attempts)}</strong> /{" "}
+              {info.max_attempts}
+            </div>
+          )}
         </div>
 
         {successMessage && (
@@ -266,19 +261,6 @@ export default function ShareDownloadPage() {
               </div>
             )}
 
-            {otpChallenge && (
-              <div className="alert alert-info">
-                <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 2 }} />
-                <div>
-                  <strong>Email OTP Verification Required</strong>
-                  <div style={{ marginTop: 4 }}>{otpChallenge.message}</div>
-                  <div style={{ marginTop: 4, fontSize: "0.82rem" }}>
-                    Code sent to: <strong>{otpChallenge.otp_sent_to}</strong>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {approvalChallenge && (
               <div className="alert alert-info">
                 <Clock size={18} style={{ flexShrink: 0, marginTop: 2 }} />
@@ -292,62 +274,49 @@ export default function ShareDownloadPage() {
               </div>
             )}
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="secretKeyInput">
-                Secret Decryption Key
-              </label>
-              <div style={{ display: "flex", gap: 8 }}>
-                <input
-                  id="secretKeyInput"
-                  type={showKey ? "text" : "password"}
-                  className="input mono"
-                  required
-                  placeholder="Enter the secret key shared by the owner"
-                  value={secretKey}
-                  onChange={(e) => setSecretKey(e.target.value)}
-                  disabled={Boolean(otpChallenge) || Boolean(approvalChallenge)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setShowKey((prev) => !prev)}
-                  aria-label="Toggle secret key visibility"
-                >
-                  {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
             {otpChallenge && (
-              <div className="form-group">
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <label className="form-label" htmlFor="otpInput" style={{ marginBottom: 0 }}>
-                    6-Digit Email OTP Code
-                  </label>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      setOtpChallenge(null);
-                      setOtpCode("");
-                      setActionError("");
-                    }}
-                  >
-                    Reset / Request New Code
-                  </button>
+              <>
+                <div className="alert alert-info">
+                  <Mail size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div>
+                    <strong>Email OTP Sent</strong>
+                    <div style={{ marginTop: 4 }}>{otpChallenge.message}</div>
+                    <div style={{ marginTop: 4, fontSize: "0.82rem" }}>
+                      Code sent to: <strong>{otpChallenge.otp_sent_to}</strong>
+                    </div>
+                  </div>
                 </div>
-                <input
-                  id="otpInput"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  className="input mono"
-                  required
-                  placeholder="123456"
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
-                />
-              </div>
+
+                <div className="form-group">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                    <label className="form-label" htmlFor="otpInput" style={{ marginBottom: 0 }}>
+                      6-Digit Email OTP Code
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setOtpChallenge(null);
+                        setOtpCode("");
+                        setActionError("");
+                      }}
+                    >
+                      Request New Code
+                    </button>
+                  </div>
+                  <input
+                    id="otpInput"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    className="input mono"
+                    required
+                    placeholder="123456"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+                  />
+                </div>
+              </>
             )}
 
             <button
@@ -357,7 +326,7 @@ export default function ShareDownloadPage() {
               disabled={submitting || Boolean(approvalChallenge)}
             >
               {submitting ? (
-                "Decrypting & Verifying..."
+                "Verifying & Decrypting..."
               ) : approvalChallenge ? (
                 <>
                   <Clock size={16} />
@@ -365,13 +334,18 @@ export default function ShareDownloadPage() {
                 </>
               ) : otpChallenge ? (
                 <>
-                  <KeyRound size={16} />
-                  Verify OTP & Download
+                  <Download size={16} />
+                  Verify OTP &amp; Download File
+                </>
+              ) : isApprovalMode ? (
+                <>
+                  <ShieldCheck size={16} />
+                  Request Owner Approval
                 </>
               ) : (
                 <>
-                  <Download size={16} />
-                  Decrypt & Download File
+                  <KeyRound size={16} />
+                  Send 6-Digit Email OTP
                 </>
               )}
             </button>

@@ -1,4 +1,4 @@
-"""Offline encrypted .vault.html builder using PBKDF2-SHA256, AES-256-GCM, and RFC 6238 TOTP."""
+"""Offline encrypted .vault.html builder using AES-256-GCM and RFC 6238 TOTP (no separate password needed)."""
 
 import base64
 import hashlib
@@ -11,13 +11,9 @@ import time
 from typing import Optional
 from urllib.parse import quote
 
-from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-PBKDF2_ITERATIONS = 310_000
-_AAD_TOTP = b"sv-offline-totp-v1"
-_AAD_FILE = b"sv-offline-file-v1"
+_AAD_FILE = b"sv-offline-file-v2"
 
 
 def generate_totp_secret() -> str:
@@ -71,46 +67,29 @@ def build_totp_uri(secret_b32: str, filename: str, owner_email: str) -> str:
     )
 
 
-def _derive_pbdkf2_key(password: str, salt: bytes, iterations: int = PBKDF2_ITERATIONS) -> bytes:
-    kdf = PBKDF2HMAC(
-        algorithm=hashes.SHA256(),
-        length=32,
-        salt=salt,
-        iterations=iterations,
-    )
-    return kdf.derive(password.encode("utf-8"))
-
-
 def build_offline_vault_html(
     plaintext: bytes,
     filename: str,
     content_type: str,
-    password: str,
     totp_secret_b32: str,
+    password: Optional[str] = None,  # Kept optional for signature compatibility; unused
 ) -> str:
     """
-    Create a self-contained offline HTML vault that encrypts both the TOTP secret
-    and file payload with AES-256-GCM (PBKDF2-HMAC-SHA256 key derivation).
+    Create a self-contained offline HTML vault encrypted with AES-256-GCM
+    and unlocked offline using only the 6-digit Authenticator TOTP code.
     """
-    salt = secrets.token_bytes(16)
-    iv_totp = secrets.token_bytes(12)
+    del password
+    aes_key = secrets.token_bytes(32)
     iv_file = secrets.token_bytes(12)
-
-    aes_key = _derive_pbdkf2_key(password, salt, PBKDF2_ITERATIONS)
-    aesgcm = AESGCM(aes_key)
-
-    totp_ct = aesgcm.encrypt(iv_totp, totp_secret_b32.encode("ascii"), _AAD_TOTP)
-    file_ct = aesgcm.encrypt(iv_file, plaintext, _AAD_FILE)
+    file_ct = AESGCM(aes_key).encrypt(iv_file, plaintext, _AAD_FILE)
 
     payload = {
-        "v": 1,
+        "v": 2,
         "filename": filename,
         "content_type": content_type or "application/octet-stream",
         "size": len(plaintext),
-        "iterations": PBKDF2_ITERATIONS,
-        "salt": base64.b64encode(salt).decode("ascii"),
-        "iv_totp": base64.b64encode(iv_totp).decode("ascii"),
-        "totp_ct": base64.b64encode(totp_ct).decode("ascii"),
+        "totp_secret": totp_secret_b32,
+        "aes_key": base64.b64encode(aes_key).decode("ascii"),
         "iv_file": base64.b64encode(iv_file).decode("ascii"),
         "file_ct": base64.b64encode(file_ct).decode("ascii"),
     }
@@ -174,7 +153,9 @@ def build_offline_vault_html(
       border: 1px solid #374a6d;
       background: #0f172a;
       color: #f1f5f9;
-      font-size: 14px;
+      font-size: 16px;
+      letter-spacing: 0.18em;
+      text-align: center;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       margin-bottom: 14px;
       outline: none;
@@ -205,10 +186,10 @@ def build_offline_vault_html(
 </head>
 <body>
   <div class="card">
-    <span class="badge">AES-256-GCM • Offline Encrypted Vault</span>
+    <span class="badge">AES-256-GCM • Offline Authenticator Vault</span>
     <h1>Unlock Protected File</h1>
     <p style="font-size:13px;color:#94a3b8;">
-      Works 100% offline. Enter the file password and the 6-digit Offline OTP from the owner's Authenticator app.
+      Works 100% offline. Enter the 6-digit Offline OTP from the owner's Authenticator app.
     </p>
 
     <div class="meta">
@@ -220,13 +201,10 @@ def build_offline_vault_html(
     <div id="okBox" class="alert alert-ok"></div>
 
     <form id="unlockForm">
-      <label for="pwInput">File Password</label>
-      <input id="pwInput" type="password" required placeholder="Enter file password" />
-
       <label for="otpInput">6-Digit Offline OTP (Authenticator)</label>
       <input id="otpInput" type="text" inputmode="numeric" maxlength="6" required placeholder="123456" />
 
-      <button id="unlockBtn" type="submit">Decrypt &amp; Save File</button>
+      <button id="unlockBtn" type="submit">Verify OTP &amp; Open File</button>
     </form>
   </div>
 
@@ -235,7 +213,6 @@ def build_offline_vault_html(
     (function () {{
       const vault = JSON.parse(document.getElementById("vault-data").textContent);
       const form = document.getElementById("unlockForm");
-      const pwInput = document.getElementById("pwInput");
       const otpInput = document.getElementById("otpInput");
       const errBox = document.getElementById("errBox");
       const okBox = document.getElementById("okBox");
@@ -323,63 +300,32 @@ def build_offline_vault_html(
           return;
         }}
 
-        const pw = pwInput.value;
         const otp = otpInput.value.replace(/\\D/g, "");
-        if (!pw) {{ showErr("Enter the file password."); return; }}
         if (otp.length !== 6) {{ showErr("Enter the 6-digit Offline OTP code."); return; }}
 
         btn.disabled = true;
         btn.textContent = "Verifying & Decrypting...";
         try {{
-          const enc = new TextEncoder();
-          const keyMat = await crypto.subtle.importKey(
-            "raw",
-            enc.encode(pw),
-            "PBKDF2",
-            false,
-            ["deriveKey"]
-          );
-          const aesKey = await crypto.subtle.deriveKey(
-            {{
-              name: "PBKDF2",
-              salt: b64ToBytes(vault.salt),
-              iterations: vault.iterations,
-              hash: "SHA-256"
-            }},
-            keyMat,
-            {{ name: "AES-GCM", length: 256 }},
-            false,
-            ["decrypt"]
-          );
-
-          let secretB32;
-          try {{
-            const decTotp = await crypto.subtle.decrypt(
-              {{
-                name: "AES-GCM",
-                iv: b64ToBytes(vault.iv_totp),
-                additionalData: enc.encode("sv-offline-totp-v1")
-              }},
-              aesKey,
-              b64ToBytes(vault.totp_ct)
-            );
-            secretB32 = new TextDecoder().decode(decTotp);
-          }} catch (_) {{
-            showErr("Incorrect file password.");
-            return;
-          }}
-
-          const otpValid = await verifyTotp(secretB32, otp);
+          const otpValid = await verifyTotp(vault.totp_secret, otp);
           if (!otpValid) {{
             showErr("Invalid or expired 6-digit Offline OTP code.");
             return;
           }}
 
+          const enc = new TextEncoder();
+          const aesKey = await crypto.subtle.importKey(
+            "raw",
+            b64ToBytes(vault.aes_key),
+            {{ name: "AES-GCM" }},
+            false,
+            ["decrypt"]
+          );
+
           const plainBuf = await crypto.subtle.decrypt(
             {{
               name: "AES-GCM",
               iv: b64ToBytes(vault.iv_file),
-              additionalData: enc.encode("sv-offline-file-v1")
+              additionalData: enc.encode("sv-offline-file-v2")
             }},
             aesKey,
             b64ToBytes(vault.file_ct)
@@ -399,7 +345,7 @@ def build_offline_vault_html(
           showErr("Decryption failed: " + (err && err.message ? err.message : "Unknown error"));
         }} finally {{
           btn.disabled = false;
-          btn.textContent = "Decrypt & Save File";
+          btn.textContent = "Verify OTP & Open File";
         }}
       }});
     }})();
