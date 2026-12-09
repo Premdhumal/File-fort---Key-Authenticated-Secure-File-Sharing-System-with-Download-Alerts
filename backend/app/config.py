@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     SMTP_FROM_NAME: str = "SecureVault Share"
     BREVO_API_KEY: str = ""
     BREVO_SENDER_EMAIL: str = ""
+    EMAIL_WEBHOOK_URL: str = ""
+    EMAIL_WEBHOOK_SECRET: str = ""
 
     model_config = SettingsConfigDict(
         env_file=(str(BASE_DIR.parent / ".env"), str(BASE_DIR / ".env")),

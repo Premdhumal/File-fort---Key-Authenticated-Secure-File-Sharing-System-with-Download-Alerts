@@ -99,6 +99,40 @@ def send_email(
         logger.info("[SMTP_DISABLED] To=%s | Subject=%s | Body=%s", to_email, subject, body)
         return False
 
+    if settings.EMAIL_WEBHOOK_URL.strip():
+        payload = {
+            "secret": settings.EMAIL_WEBHOOK_SECRET.strip(),
+            "to": to_email,
+            "subject": subject,
+            "body": body,
+            "from_name": settings.SMTP_FROM_NAME,
+        }
+        if attachment_bytes is not None and attachment_filename:
+            payload["attachment_name"] = attachment_filename
+            payload["attachment_base64"] = base64.b64encode(attachment_bytes).decode("ascii")
+            payload["attachment_mime"] = attachment_mime
+        try:
+            resp = httpx.post(
+                settings.EMAIL_WEBHOOK_URL.strip(),
+                json=payload,
+                follow_redirects=True,
+                timeout=20.0,
+            )
+            if resp.status_code in (200, 201, 202):
+                try:
+                    data = resp.json()
+                    if isinstance(data, dict) and data.get("ok") is False:
+                        logger.error("Email webhook rejected send to %s: %s", to_email, data)
+                        return False
+                except ValueError:
+                    pass
+                return True
+            logger.error("Email webhook failed (%s) sending to %s: %s", resp.status_code, to_email, resp.text)
+            return False
+        except Exception as exc:
+            logger.error("Failed to send email via webhook to %s: %s", to_email, exc)
+            return False
+
     if settings.BREVO_API_KEY.strip():
         sender_email = (settings.BREVO_SENDER_EMAIL or settings.SMTP_USER).strip()
         if not sender_email:

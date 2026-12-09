@@ -376,3 +376,45 @@ def test_brevo_https_email_api_with_attachment(monkeypatch):
     assert captured["json"]["sender"]["email"] == "sender@gmail.com"
     assert captured["json"]["to"] == [{"email": "rec@example.com"}]
     assert captured["json"]["attachment"][0]["name"] == "doc.pdf.vault.html"
+
+
+def test_google_apps_script_email_webhook(monkeypatch):
+    from app.config import get_settings
+    from app.services.email_service import send_email
+
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+        text = '{"ok": true}'
+
+        def json(self):
+            return {"ok": True}
+
+    def fake_post(url, json=None, follow_redirects=None, timeout=None):
+        captured["url"] = url
+        captured["json"] = json
+        captured["follow_redirects"] = follow_redirects
+        return FakeResponse()
+
+    monkeypatch.setenv("SMTP_ENABLED", "true")
+    monkeypatch.setenv("EMAIL_WEBHOOK_URL", "https://script.google.com/macros/s/fake-id/exec")
+    monkeypatch.setenv("EMAIL_WEBHOOK_SECRET", "my-hook-secret")
+    get_settings.cache_clear()
+    monkeypatch.setattr("app.services.email_service.httpx.post", fake_post)
+
+    ok = send_email(
+        to_email="rec@example.com",
+        subject="OTP Code",
+        body="Your code is 123456",
+        attachment_bytes=b"<html>vault</html>",
+        attachment_filename="doc.pdf.vault.html",
+    )
+    get_settings.cache_clear()
+
+    assert ok is True
+    assert captured["url"] == "https://script.google.com/macros/s/fake-id/exec"
+    assert captured["follow_redirects"] is True
+    assert captured["json"]["secret"] == "my-hook-secret"
+    assert captured["json"]["to"] == "rec@example.com"
+    assert captured["json"]["attachment_name"] == "doc.pdf.vault.html"
